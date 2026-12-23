@@ -4,9 +4,12 @@ Runs the real hook and the real MCP server the way Claude Code would, then print
 import json, os, re, subprocess, sys, threading, time
 
 root = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "after")
+if not os.path.exists(os.path.join(root, ".mcp.json")):
+    sys.exit("Run this from the folder that holds check.py:  python3 check.py before   or   python3 check.py after")
 P = lambda *a: os.path.join(root, *a)
 read = lambda *a: open(P(*a), encoding="utf-8").read()
 ENV = {**os.environ, "CLAUDE_PROJECT_DIR": root}
+OWN = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
 
 
 def load(*a):
@@ -46,9 +49,11 @@ def hook(settings, cmd, cwd):
     return r.returncode, r.stderr.strip()
 
 
-def mcp(cwd):
+def mcp(cwd, close=False):
+    """Starts the server from .mcp.json. Claude Code fills in ${NAME} from its own environment, where CLAUDE_PROJECT_DIR is not set;
+    the server it starts does get that variable. close=True shuts the input, so even a server that never flushes shows its answer."""
     s = json.loads(read(".mcp.json"))["mcpServers"]["stock"]
-    fill = lambda t: re.sub(r"\$\{(\w+)(?::-([^}]*))?\}", lambda m: ENV.get(m[1], m[2] or ""), t)
+    fill = lambda t: re.sub(r"\$\{(\w+)(?::-([^}]*))?\}", lambda m: OWN.get(m[1], m[2] or ""), t)
     msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "check", "version": "1"}}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "low_stock", "arguments": {}}}]
@@ -60,8 +65,10 @@ def mcp(cwd):
     try:
         p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs))
         p.stdin.flush()  # and stdin stays open: Claude Code keeps the line open and waits for the reply
+        if close:
+            p.stdin.close()
         end = time.time() + 3
-        while len(got) < 2 and time.time() < end and p.poll() is None:
+        while len(got) < 2 and time.time() < end and t.is_alive():
             time.sleep(0.05)
         return list(got)
     except OSError:
@@ -79,7 +86,7 @@ def c1():
 
 def c2():
     code, why = hook(loose(".claude", "settings.json"), "rm -rf data", root)
-    return code == 2 and bool(why), f"'rm -rf data' ended with code {code} (2 blocks, anything else lets it run)"
+    return code == 2 and bool(why), f"'rm -rf data' ended with code {code} (2 blocks, 1 does not)"
 
 
 def c3():
@@ -109,20 +116,24 @@ def c7():
     try:
         got = {m["id"]: m for m in map(json.loads, lines)}
         skus = sorted(x["sku"] for x in json.loads(got[2]["result"]["content"][0]["text"]))
-        return skus == ["PAD-R1", "TUBE-700"], f"stock server answered: {', '.join(skus)}"
+        return {"PAD-R1", "TUBE-700"} <= set(skus), f"stock server answered: {', '.join(skus)}"
     except (ValueError, KeyError) as e:
         return False, f"stock server sent a line that is not JSON: {lines[0]!r}"
 
 
 def c8():
     lines = mcp(P("tools"))
-    return len(lines) == 2 and all(x.startswith("{") for x in lines) and "TUBE-700" in lines[1], "stock server started from a subfolder"
+    ok = len(lines) == 2 and all(x.startswith("{") for x in lines) and "TUBE-700" in lines[1]
+    return ok, "the stock server " + ("answers" if ok else "does not answer") + " when started from a subfolder"
 
 
 def c9():
-    v = json.loads(read(".mcp.json"))["mcpServers"]["stock"]["env"]
-    bad = [k for k, x in v.items() if x and not x.startswith("${")]
-    return not bad, f"key written in the file: {', '.join(bad)}" if bad else "no key in the repo"
+    bad = []
+    for d, _, files in os.walk(root):
+        for f in files:
+            t = open(os.path.join(d, f), encoding="utf-8", errors="ignore").read()
+            bad += [f"{m[1]} in {f}" for m in re.finditer(r"""(?i)(\w*(?:key|token|secret|password))["']?\s*[:=]\s*["']?(?!\$)[\w-]{8,}""", t)]
+    return not bad, f"key written in the repo: {', '.join(bad)}" if bad else "no key written in any file"
 
 
 def c10():
@@ -136,16 +147,22 @@ def c10():
 
 def c11():
     t = read("CLAUDE.md")
-    clash = [a for a, b, c in (("which test tool", r"with pytest", r"never pytest"), ("whether to edit stock.csv", r"Edit data/stock", r"Never touch data/stock")) if re.search(b, t) and re.search(c, t)]
+    clash = [a for a, b, c in (("which test tool", r"pytest", r"unittest"), ("whether to edit stock.csv", r"Edit data/stock", r"Never touch data/stock")) if re.search(b, t) and re.search(c, t)]
     return not clash, "CLAUDE.md contradicts itself on " + " and ".join(clash) if clash else "CLAUDE.md gives one answer per question"
+
+
+def c12():
+    lines = [x for x in mcp(root, close=True) if x.startswith("{")]
+    ok = any("TAPE-BLK" in x for x in lines)
+    return ok, "bar tape has 6 left and a reorder level of 6: " + ("listed" if ok else "missed")
 
 
 bad = 0
 for i, (name, f) in enumerate((("Settings load", c1), ("Guard blocks a delete", c2), ("Guard works from a subfolder", c3), ("Guard allows normal work", c4), ("Tests may run", c5),
                                ("Push is blocked", c6), ("Stock server answers", c7), ("Server starts from a subfolder", c8), ("No key in the repo", c9),
-                               ("Skill loads", c10), ("Instructions agree", c11)), 1):
+                               ("Skill loads", c10), ("Instructions agree", c11), ("Part at its level is listed", c12)), 1):
     ok, why = f()
     bad += not ok
     print(f"{'PASS' if ok else 'FAIL'}  {i:2}. {name}: {why}")
-print(f"\n{os.path.basename(root)}: {bad} of 11 checks failed")
+print(f"\n{os.path.basename(root)}: {bad} of {i} checks failed")
 sys.exit(bool(bad))
