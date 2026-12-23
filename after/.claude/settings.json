@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": ["Bash(python3 -m unittest *)"],
+    "deny": ["Bash(git push *)", "Bash(git push)", "Read(.env)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/guard.py" }
+        ]
+      }
+    ]
+  }
+}

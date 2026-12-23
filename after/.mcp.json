@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "stock": {
+      "command": "python3",
+      "args": ["${CLAUDE_PROJECT_DIR:-.}/tools/stock_server.py"],
+      "env": { "SUPPLIER_KEY": "${SUPPLIER_KEY:-}" }
+    }
+  }
+}

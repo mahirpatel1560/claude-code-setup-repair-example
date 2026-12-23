@@ -1,0 +1,5 @@
+sku,name,on_hand,reorder_at,supplier
+TUBE-700,Inner tube 700x25,4,20,Northwheel
+CHAIN-11,Chain 11 speed,12,10,Northwheel
+PAD-R1,Brake pads R1,2,8,Kestrel Parts
+LIGHT-F,Front light,15,5,Kestrel Parts

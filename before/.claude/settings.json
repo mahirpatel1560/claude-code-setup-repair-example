@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": ["Bash(python3 -m unittest *)"],
+    "deny": ["Bash(python3 *)", "Bash(git:* push)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "python3 .claude/hooks/guard.py" }] },
+    ]
+  }
+}
